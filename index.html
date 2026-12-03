@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- DaddyPay v4.3.2 · Build du 16/10/2026 -->
+<!-- DaddyPay v4.4.0 · Build du 03/12/2026 -->
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
@@ -1145,7 +1145,7 @@ ${csv.slice(0,8000)}${csv.length>8000?"…(tronqué)":""}`
                   <button onClick={()=>setShow(v=>!v)} className="absolute right-3 top-2.5 text-gray-400 hover:text-gray-600 text-xs">{show?"🙈":"👁️"}</button></div></div>
               {err&&<p className="text-xs text-rose-600 bg-rose-50 px-3 py-2 rounded-lg">{err}</p>}
               <button onClick={submit} disabled={checking} style={{backgroundColor:ADMIN_COLOR}} className="w-full hover:opacity-90 disabled:opacity-60 text-white font-semibold py-3 rounded-xl transition-opacity shadow-sm">{checking?"Connexion…":"Se connecter"}</button>
-              <p className="text-center text-xs text-gray-400 mt-3">v4.3.2 · Build du 16/10/2026</p>
+              <p className="text-center text-xs text-gray-400 mt-3">v4.4.0 · Build du 03/12/2026</p>
             </div>
           </div>
         </div>
@@ -1178,6 +1178,7 @@ ${csv.slice(0,8000)}${csv.length>8000?"…(tronqué)":""}`
       useEffect(()=>{ loadUsers().then(u=>{ setUsers(u); setUsersLoading(false); }); },[]);
       const [editPwd,setEditPwd] = useState({});
       const [newCafe,setNewCafe] = useState({nom:"",login:"",pwd:""});
+      const [newAcct,setNewAcct] = useState({login:"",pwd:"",role:"operations",cafe:""}); // v4.3.3 : création d'un compte (Café, Opérations, Directeur, Administrateur)
       const [ejsCfg,setEjsCfg]   = useState(loadEmailJSConfig());
       const [msg,setMsg]         = useState("");
       const [msgType,setMsgType] = useState("ok"); // "ok" | "err"
@@ -1244,6 +1245,25 @@ ${csv.slice(0,8000)}${csv.length>8000?"…(tronqué)":""}`
         const updCafes = [...cafes, newCafe.nom.trim()]; await saveCafesListRemote(updCafes); onCafeCreated(updCafes);
         flash(`✅ Café « ${newCafe.nom} » créé (login : ${newCafe.login}).`);
         setNewCafe({nom:"",login:"",pwd:""});
+      };
+
+      // v4.3.3 : création d'un compte sans passer par le SQL. Rôles : Café (rattaché à un café), Opérations (lecture et
+      // écriture sur tous les cafés), Directeur (lecture seule sur tous les cafés), Administrateur (accès complet,
+      // Administration comprise). Même format que les comptes existants : { login, pwd (base64), role, cafe }.
+      const ROLE_LABELS = { cafe:"Café", operations:"Opérations", directeur:"Directeur / Président", admin:"Administrateur" };
+      const createAccount = async () => {
+        const login = newAcct.login.trim(), pwd = newAcct.pwd, role = newAcct.role;
+        if (!login || !pwd.trim()) { flash("⚠️ Renseignez le login et le mot de passe.","err"); return; }
+        if (!ROLE_LABELS[role]) { flash("⚠️ Rôle invalide.","err"); return; }
+        if (role === "cafe" && !newAcct.cafe) { flash("⚠️ Choisissez le café auquel rattacher ce compte.","err"); return; }
+        if (pwd.length < 8) { flash("⚠️ Le mot de passe doit contenir au moins 8 caractères.","err"); return; }
+        if (users.find(u=>String(u.login).toLowerCase()===login.toLowerCase())) { flash("⚠️ Ce login existe déjà.","err"); return; }
+        if (role === "admin" && !window.confirm(`Créer un compte ADMINISTRATEUR « ${login} » ?\n\nIl aura un accès complet : lecture et écriture sur tous les cafés, et l'Administration (comptes, paramétrage, purge).`)) return;
+        const upd = [...users, { login, pwd:b64e(pwd), role, cafe: role==="cafe" ? newAcct.cafe : null }];
+        setUsers(upd);
+        await saveUsers(upd);
+        flash(`✅ Compte ${ROLE_LABELS[role]} « ${login} » créé${role==="cafe"?` (café : ${newAcct.cafe})`:""} — utilisable immédiatement sur tous les postes.`);
+        setNewAcct({login:"",pwd:"",role:"operations",cafe:""});
       };
 
       const saveEjs = () => {
@@ -1353,6 +1373,24 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
             <button onClick={createCafe} className="mt-3 bg-gray-800 hover:bg-gray-900 text-white px-5 py-2 rounded-xl text-sm font-semibold transition-colors">+ Créer le café</button>
           </div>
 
+          {/* Créer un compte (v4.3.3) */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+            <h3 className="font-semibold text-gray-800 mb-1">👤 Créer un compte</h3>
+            <p className="text-xs text-gray-400 mb-4">
+              {newAcct.role==="cafe" && "Café : lecture et écriture sur le café choisi uniquement."}
+              {newAcct.role==="operations" && "Opérations : lecture et écriture sur tous les cafés, sans l'Administration. Voit automatiquement tous les cafés, y compris les futurs."}
+              {newAcct.role==="directeur" && "Directeur / Président : lecture seule sur tous les cafés. Voit automatiquement tous les cafés, y compris les futurs."}
+              {newAcct.role==="admin" && "Administrateur : accès complet, lecture et écriture sur tous les cafés, Administration comprise (comptes, paramétrage, purge)."}
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div><label className="text-xs text-gray-500 block mb-1">Rôle</label><select value={newAcct.role} onChange={e=>setNewAcct(f=>({...f,role:e.target.value,cafe:""}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-300 bg-white"><option value="cafe">Café</option><option value="operations">Opérations</option><option value="directeur">Directeur / Président</option><option value="admin">Administrateur</option></select></div>
+              <div><label className="text-xs text-gray-500 block mb-1">Login</label><input type="text" placeholder="Ex: Ope2" value={newAcct.login} onChange={e=>setNewAcct(f=>({...f,login:e.target.value}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-300"/></div>
+              <div><label className="text-xs text-gray-500 block mb-1">Mot de passe initial (8 caractères minimum)</label><input type="text" placeholder="Mot de passe" value={newAcct.pwd} onChange={e=>setNewAcct(f=>({...f,pwd:e.target.value}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-300"/></div>
+              {newAcct.role==="cafe" && <div><label className="text-xs text-gray-500 block mb-1">Café</label><select value={newAcct.cafe} onChange={e=>setNewAcct(f=>({...f,cafe:e.target.value}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-300 bg-white"><option value="">Choisir…</option>{cafes.map(c=><option key={c} value={c}>{c}</option>)}</select></div>}
+            </div>
+            <button onClick={createAccount} className="mt-3 bg-gray-800 hover:bg-gray-900 text-white px-5 py-2 rounded-xl text-sm font-semibold transition-colors">+ Créer le compte</button>
+          </div>
+
           {/* Reset mdp — cafés + opérations + directeur */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
             <div className="px-5 py-3 bg-gray-50 border-b border-gray-100"><h3 className="font-semibold text-gray-800">🔑 Gestion des accès</h3></div>
@@ -1364,7 +1402,7 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
                     <span className="ml-2 text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">{u.login}</span>
                     {u.role==="admin"&&<span className="ml-1 text-xs text-rose-600 bg-rose-50 border border-rose-100 px-2 py-0.5 rounded-full">👑 Administrateur (Finance)</span>}
                     {u.role==="operations"&&<span className="ml-1 text-xs text-indigo-600 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-full">Opérations</span>}
-                    {u.role==="directeur"&&<span className="ml-1 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full">🔒 Directeur</span>}
+                    {u.role==="directeur"&&<span className="ml-1 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-full">🔒 Directeur / Président</span>}
                     {u.role==="admin"&&<p className="text-xs text-gray-400 mt-0.5">Accès en lecture et écriture à tous les cafés + Administration</p>}
                     {u.role==="operations"&&<p className="text-xs text-gray-400 mt-0.5">Accès en lecture et écriture aux cafés</p>}
                     {u.role==="directeur"&&<p className="text-xs text-gray-400 mt-0.5">Accès en lecture seule aux cafés</p>}
@@ -1612,7 +1650,7 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
               </select>
               <select value={recupSection} onChange={e=>{setRecupSection(e.target.value);setRecupData(null);setRecupSupa(null);setRecupMsg("");}}
                 className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-300">
-                {["caisseta","tcam","dons","achats","privatisation","adherents","restocollective","carte"].map(s=><option key={s} value={s}>{s}</option>)}
+                {["caisseta","tcam","dons","achats","privatisation","adherents","restocollective","carte","cloture_caisse"].map(s=><option key={s} value={s}>{s}</option>)}
               </select>
               <button disabled={!recupCafe} onClick={async()=>{
                 if(!recupCafe) return;
@@ -4419,11 +4457,144 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
       );
     };
 
+    /* ── SECTION CLÔTURE DE CAISSE (v4.4.0) ── */
+    // 1 enregistrement par semaine et par café dans la section "cloture_caisse" (id unique = "CLO_<semaine>").
+    const _cloNorm = (v) => { // "12" -> "12.00" ; "12,5" -> "12.50" ; vide -> ""
+      let s = String(v==null?"":v).trim().replace(/\s/g,"").replace(",",".");
+      if (s==="") return "";
+      const n = parseFloat(s); if (!isFinite(n)) return "";
+      return n.toFixed(2);
+    };
+    const _cloNum = (v) => { const n = parseFloat(String(v==null?"":v).replace(",",".")); return isFinite(n)?n:0; };
+    const _cloDateOk = (s) => { const m=/^(\d{2})-(\d{2})-(\d{4})$/.exec(s||""); if(!m) return false; const d=new Date(+m[3],+m[2]-1,+m[1]); return d.getFullYear()==+m[3]&&d.getMonth()==+m[2]-1&&d.getDate()==+m[1]; };
+    const _cloIsoFr = (v) => { const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(v||""); return m?`${m[3]}-${m[2]}-${m[1]}`:""; };
+    const _cloDateFmt = (s) => { const d=String(s||"").replace(/\D/g,"").slice(0,8); return d.length>4?`${d.slice(0,2)}-${d.slice(2,4)}-${d.slice(4)}`:d.length>2?`${d.slice(0,2)}-${d.slice(2)}`:d; };
+    const CLO_EMPTY = { cb:"", billets:"", monnaie:"", cheques:"", date_billets:"", date_monnaie:"", date_cheques:"", commentaire:"" };
+    const SectionCloture = ({ cafe, refreshTick=0, isReadOnly=false, by="" }) => {
+      const [sw,setSw]=useState(getCurrentWeekLabel());
+      const [data,setData]=useState(null);
+      const [saved,setSaved]=useState([]);
+      const [f,setF]=useState(CLO_EMPTY);
+      const [editing,setEditing]=useState(true);
+      const [msg,setMsg]=useState("");
+      useEffect(()=>{ (async()=>{ const [ct,tc,dn,ad,cl]=await Promise.all([loadData(cafe,"caisseta"),loadData(cafe,"tcam"),loadData(cafe,"dons"),loadData(cafe,"adherents"),loadData(cafe,"cloture_caisse")]); setData({ct:ct||[],tc:tc||[],dn:dn||[],adh:deriveAdhesionAgg(ad||[])}); setSaved(Array.isArray(cl)?cl:[]); })(); },[cafe,refreshTick]);
+      const rec = saved.find(r=>r.id===`CLO_${sw}`);
+      useEffect(()=>{ setMsg(""); if(rec){ setF({...CLO_EMPTY,...rec.comptage,commentaire:rec.commentaire||""}); setEditing(false); } else { setF(CLO_EMPTY); setEditing(!isReadOnly); } },[sw,rec&&rec.recorded_at,cafe]);
+      if(!data) return <div className="p-8 text-center text-gray-400">Chargement...</div>;
+      const s=(arr,k)=>arr.reduce((t,r)=>t+(parseFloat(r[k])||0),0);
+      const ct=data.ct.filter(r=>r.semaine===sw), tc=data.tc.filter(r=>r.semaine===sw), dn=data.dn.filter(r=>r.semaine===sw), ad=data.adh.filter(r=>r.semaine===sw);
+      const MOD_ALL=["CB","Espèces","Virement","Chèque","Prélèvement"];
+      const decl = MOD_ALL.map(m=>{
+        const don=s(dn.filter(r=>r.mode===m),"montant");
+        const ai=ad.reduce((t,r)=>t+(parseFloat(r[`indiv_${m}`])||0),0), as=ad.reduce((t,r)=>t+(parseFloat(r[`struc_${m}`])||0),0);
+        const ta=s(ct.filter(r=>r.mode===m),"prix_total"), tcam=s(tc.filter(r=>r.mode===m),"montant");
+        const asso=don+ai+as;
+        return {m,don,ai,as,ta,tcam,asso,grand:asso+ta+tcam};
+      }).filter(r=>r.m!=="Prélèvement"||Math.abs(r.grand)>0.004);
+      const addT=(rs)=>rs.reduce((a,r)=>({don:a.don+r.don,ai:a.ai+r.ai,as:a.as+r.as,ta:a.ta+r.ta,tcam:a.tcam+r.tcam,grand:a.grand+r.grand}),{don:0,ai:0,as:0,ta:0,tcam:0,grand:0});
+      const declCaisse = decl.filter(r=>["CB","Espèces","Chèque"].includes(r.m)); // encaissements gérés par le coordo
+      const declBanque = decl.filter(r=>!["CB","Espèces","Chèque"].includes(r.m)); // Virement (+ Prélèvement) : hors comptage caisse
+      const sub = addT(declCaisse), tot = addT(decl);
+      const grandDecl = _cloNum(f.cb)+_cloNum(f.billets)+_cloNum(f.monnaie)+_cloNum(f.cheques);
+      const ecart = Math.round((grandDecl-sub.grand)*100)/100;
+      const dG=(m)=>declCaisse.find(r=>r.m===m)?.grand||0; // déclaratif DaddyPay par mode
+      const r2=(n)=>Math.round(n*100)/100;
+      const ecCB=r2(_cloNum(f.cb)-dG("CB")), ecEsp=r2(_cloNum(f.billets)+_cloNum(f.monnaie)-dG("Espèces")), ecChq=r2(_cloNum(f.cheques)-dG("Chèque"));
+      const ecCell=(v,note)=>v===null?<td className="px-3 py-1.5"></td>:<td className={`px-3 py-1.5 text-right text-sm tabular-nums font-semibold ${Math.abs(v)<0.005?"text-emerald-700":"text-rose-700"}`}>{v>0?"+":""}{v.toFixed(2)} €{note&&<div className="text-xs font-normal text-gray-400">{note}</div>}</td>;
+      const eur=(n)=>n.toFixed(2)+" €";
+      const dis=!editing||isReadOnly;
+      const cell="w-32 border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-right disabled:bg-gray-50 disabled:text-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-300";
+      const row=(k,label,dk,ec,note)=>(<tr key={k} className="border-b border-gray-50"><td className="px-3 py-2 text-sm font-medium text-gray-700">{label}</td><td className="px-3 py-1.5 text-right"><input type="text" inputMode="decimal" disabled={dis} value={f[k]} onChange={e=>setF(x=>({...x,[k]:e.target.value}))} onBlur={()=>setF(x=>({...x,[k]:_cloNorm(x[k])}))} placeholder="0.00" className={cell}/></td><td className="px-3 py-1.5 text-right">{dk?<input type="date" disabled={dis} value={f[dk]} onChange={e=>setF(x=>({...x,[dk]:e.target.value}))} className="w-40 border border-gray-200 rounded-lg px-3 py-1.5 text-sm disabled:bg-gray-50 disabled:text-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-300"/>:null}</td>{ecCell(ec===undefined?null:ec,note)}</tr>);
+      const save=async()=>{
+        if(isReadOnly) return;
+        const ff={...f}; ["cb","billets","monnaie","cheques"].forEach(k=>{ff[k]=_cloNorm(ff[k]);});
+        const nr={ id:`CLO_${sw}`, semaine:sw, cafe, declaratif:{ cb:decl.find(r=>r.m==="CB")?.grand||0, especes:decl.find(r=>r.m==="Espèces")?.grand||0, virement:decl.find(r=>r.m==="Virement")?.grand||0, cheque:decl.find(r=>r.m==="Chèque")?.grand||0, prelevement:decl.find(r=>r.m==="Prélèvement")?.grand||0, sous_total_caisse:sub.grand, grand_total:tot.grand, dons:tot.don, adh_indiv:tot.ai, adh_struct:tot.as, ta:tot.ta, tcam:tot.tcam },
+          comptage:{cb:ff.cb,billets:ff.billets,monnaie:ff.monnaie,cheques:ff.cheques,date_billets:ff.date_billets,date_monnaie:ff.date_monnaie,date_cheques:ff.date_cheques}, grand_total_comptage:grandDecl, ecart, commentaire:ff.commentaire||"", recorded_at:localDateTime(), by };
+        const upd=[nr,...saved.filter(r=>r.id!==nr.id)];
+        const ok=await saveData(cafe,"cloture_caisse",upd);
+        if(ok===false){ setMsg("❌ Échec de l'enregistrement : la clôture n'a pas été sauvegardée sur le serveur."); return; }
+        setSaved(upd); setF({...CLO_EMPTY,...nr.comptage,commentaire:nr.commentaire}); setEditing(false); setMsg("✅ Clôture enregistrée.");
+      };
+      const exportRows=()=>{
+        const week=WEEKS_2026.find(w=>w.label===sw);
+        const header=["Café","Semaine","Du","Au","Section","Libellé","Dons","Adhésions individuelles","Adhésions structure","TA","TCAM","Grand Total","Montant comptage","Date dépôt en banque","Écart vs DaddyPay"];
+        const fmt=(d)=>d.toLocaleDateString("fr-FR");
+        const base=[cafe,sw,fmt(week.start),fmt(week.end)];
+        const rows=[]; const n2=(v)=>Math.round(v*100)/100;
+        const dr=(l,r)=>rows.push([...base,"Déclaratif",l,n2(r.don),n2(r.ai),n2(r.as),n2(r.ta),n2(r.tcam),n2(r.grand),"","",""]);
+        declCaisse.forEach(r=>dr(r.m,r)); dr("Sous-total",sub); declBanque.forEach(r=>dr(r.m,r));
+        dr("Grand total",tot);
+        [["CB","cb","",ecCB],["Billets","billets","date_billets",""],["Monnaie (Billets + Monnaie vs Espèces)","monnaie","date_monnaie",ecEsp],["Chèques","cheques","date_cheques",ecChq]].forEach(([l,k,d,e])=>rows.push([...base,"Comptage caisse",l,"","","","","","",_cloNum(f[k]),d?_cloIsoFr(f[d]):"",e]));
+        rows.push([...base,"Comptage caisse","Grand total Comptage","","","","","","",n2(grandDecl),"",ecart]);
+        rows.push([...base,"Écart","Écart (Grand total Comptage - Sous-total DaddyPay)","","","","","","",ecart,"",""]);
+        rows.push([...base,"Écart","Commentaires","","","","","","",f.commentaire||"","",""]);
+        return {header,rows};
+      };
+      const dl=(blob,name)=>{ const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=name; document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url); };
+      const exportXlsx=()=>{ const {header,rows}=exportRows(); dl(new Blob([buildXlsx([{name:"Cloture "+sw,headers:header,rows,textCols:[0,1,2,3,4,5,13]}])],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),`DaddyPay_Cloture_${cafe}_${sw}_${new Date().toISOString().slice(0,10)}.xlsx`); };
+      const th="px-3 py-2 text-right text-xs text-gray-500 uppercase tracking-wide font-semibold", td="px-3 py-2 text-right text-sm tabular-nums";
+      return (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-wrap gap-3 items-center justify-between">
+            <div className="flex items-center gap-3">
+              <span className="text-sm font-semibold text-gray-700">🔒 Clôture de caisse</span>
+              <select value={sw} onChange={e=>setSw(e.target.value)} className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-300">{WEEKS_2026.map(w=><option key={w.label} value={w.label}>{w.label} ({w.start.toLocaleDateString("fr-FR",{day:"2-digit",month:"short"})} → {w.end.toLocaleDateString("fr-FR",{day:"2-digit",month:"short"})})</option>)}</select>
+              {rec ? <Badge color="emerald">Enregistrée</Badge> : <Badge color="amber">Non enregistrée</Badge>}
+            </div>
+            <div className="flex gap-2">
+              <button onClick={exportXlsx} className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-sm font-medium">📥 Export XLS</button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+            <h3 className="font-semibold text-gray-800 mb-1">Déclaratif (DaddyPay)</h3>
+            <p className="text-xs text-gray-400 mb-3">Encaissements saisis de la semaine {sw}, par mode de paiement et nature d'activité. L'écart se calcule sur le sous-total (hors virements).</p>
+            <div className="overflow-x-auto"><table className="w-full">
+              <thead><tr className="bg-gray-50"><th className="px-3 py-2 text-left text-xs text-gray-500 uppercase font-semibold"></th>{["Dons","Adhésions individuelles","Adhésions structure","TA","TCAM","Grand Total"].map(h=><th key={h} className={th}>{h}</th>)}</tr></thead>
+              <tbody>
+                {(()=>{ const line=(k,l,r,cls)=><tr key={k} className={cls||"border-b border-gray-50"}><td className="px-3 py-2 text-sm font-medium text-gray-700">{l}</td>{[r.don,r.ai,r.as,r.ta,r.tcam,r.grand].map((v,i)=><td key={i} className={td+(i===5?" font-semibold":"")}>{eur(v)}</td>)}</tr>;
+                  return [...declCaisse.map(r=>line(r.m,r.m,r)), line("sub","Sous-total",sub,"bg-amber-50 font-bold border-b border-amber-100"), ...declBanque.map(r=>line(r.m,r.m,r)), line("tot","Grand total",tot,"bg-gray-50 font-bold")]; })()}
+              </tbody></table></div>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+            <h3 className="font-semibold text-gray-800 mb-3">Comptage caisse</h3>
+            <div className="overflow-x-auto"><table className="w-full max-w-xl">
+              <thead><tr className="bg-gray-50"><th className="px-3 py-2"></th><th className={th}>Montants</th><th className={th}>Dépôt en banque :</th><th className={th}>Écart vs DaddyPay</th></tr></thead>
+              <tbody>
+                {row("cb","CB",null,ecCB)}
+                {row("billets","Billets","date_billets",null)}
+                {row("monnaie","Monnaie","date_monnaie",ecEsp,"Billets + Monnaie vs Espèces")}
+                {row("cheques","Chèques","date_cheques",ecChq)}
+                <tr className="bg-gray-50 font-bold"><td className="px-3 py-2 text-sm">Grand total Comptage</td><td className={td}>{eur(grandDecl)}</td><td></td>{ecCell(ecart)}</tr>
+              </tbody></table></div>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+            <h3 className="font-semibold text-gray-800 mb-3">Écart</h3>
+            <div className={`rounded-xl px-4 py-3 mb-3 flex items-center justify-between ${Math.abs(ecart)<0.005?"bg-emerald-50 text-emerald-800":"bg-rose-50 text-rose-800"}`}>
+              <span className="text-sm font-semibold">Grand total Comptage ({eur(grandDecl)}) − Sous-total DaddyPay ({eur(sub.grand)})</span>
+              <span className="text-lg font-bold">{ecart>0?"+":""}{ecart.toFixed(2)} €</span>
+            </div>
+            <label className="text-xs text-gray-500 block mb-1">Commentaires</label>
+            <textarea rows={3} disabled={!editing||isReadOnly} value={f.commentaire} onChange={e=>setF(x=>({...x,commentaire:e.target.value}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm disabled:bg-gray-50 disabled:text-gray-500 focus:outline-none focus:ring-2 focus:ring-amber-300"/>
+            <div className="flex items-center gap-3 mt-3 flex-wrap">
+              {!isReadOnly && editing && <button onClick={save} className="bg-amber-500 hover:bg-amber-600 text-white px-5 py-2.5 rounded-xl text-sm font-semibold">Enregistrer</button>}
+              {!isReadOnly && !editing && <button onClick={()=>{setEditing(true);setMsg("");}} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-5 py-2.5 rounded-xl text-sm font-semibold">✏️ Modification</button>}
+              {isReadOnly && <span className="text-xs text-slate-500">🔒 Lecture seule</span>}
+              {rec && <span className="text-xs text-gray-400">Dernier enregistrement : {rec.recorded_at}{rec.by?` par ${rec.by}`:""}</span>}
+              {msg && <span className="text-sm">{msg}</span>}
+            </div>
+          </div>
+        </div>
+      );
+    };
+
     /* ── MAIN APP ── */
     const TABS_BASE = [
       {id:"dashboard",label:"📊 Dashboard"},{id:"caisseta",label:"🍸 Caisse TA"},{id:"tcam",label:"🏠 TCAM"},
       {id:"dons",label:"💝 Dons"},{id:"achats",label:"🛒 Achats"},{id:"privatisation",label:"🎉 Privat."},
-      {id:"carte",label:"🃏 Carte"},{id:"monnaie",label:"💰 Monnaie"},{id:"adhesion",label:"💛 Adhésion"},
+      {id:"carte",label:"🃏 Carte"},{id:"monnaie",label:"💰 Monnaie"},{id:"cloture",label:"🔒 Clôture de caisse"},{id:"adhesion",label:"💛 Adhésion"},
     ];
 
     function App() {
@@ -4503,7 +4674,7 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
         };
         const onReadOnlyBlock = () => {
           setSaving(false);
-          setSaveError("🔒 Mode lecture seule (Directeur) — modification impossible.");
+          setSaveError("🔒 Mode lecture seule (Directeur / Président) — modification impossible.");
           setTimeout(()=>setSaveError(null), 4000);
         };
         const onLocalStorageError = (e) => {
@@ -4617,7 +4788,7 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
 
       const forceRefreshCafe = () => {
         if (activeCafe) {
-          ["caisseta","tcam","dons","achats","privatisation","adherents","restocollective","carte"]
+          ["caisseta","tcam","dons","achats","privatisation","adherents","restocollective","carte","cloture_caisse"]
             .forEach(s => invalidateCache(activeCafe, s));
         }
         setCafeRefreshTick(t=>t+1);
@@ -4684,8 +4855,8 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
               {!isAdmin&&!isOps&&!isDirecteur&&!globalView&&<p className="text-xs opacity-75 mt-1">☕ {session.cafe}</p>}
               {isAdmin&&!globalView&&<p className="text-xs opacity-75 mt-1">👑 Administrateur — {activeCafe}</p>}
               {isOps&&!globalView&&<p className="text-xs opacity-75 mt-1">⚙️ Opérations — {activeCafe}</p>}
-              {isDirecteur&&!globalView&&<p className="text-xs opacity-75 mt-1">🔒 Directeur (lecture seule) — {activeCafe}</p>}
-              {isDirecteur&&globalView&&<p className="text-xs opacity-75 mt-1">🔒 Directeur (lecture seule)</p>}
+              {isDirecteur&&!globalView&&<p className="text-xs opacity-75 mt-1">🔒 Directeur / Président (lecture seule) — {activeCafe}</p>}
+              {isDirecteur&&globalView&&<p className="text-xs opacity-75 mt-1">🔒 Directeur / Président (lecture seule)</p>}
               {!globalView&&(
                 <nav className="flex gap-1 mt-3 overflow-x-auto pb-1">
                   {TABS.map(t=>(
@@ -4720,6 +4891,7 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
                   :tab==="privatisation" ?<SectionPrivatisation cafe={activeCafe} refreshTick={cafeRefreshTick} isReadOnly={isReadOnly} by={session?.login||""}/>
                   :tab==="carte"         ?<SectionCarte cafe={activeCafe} carte={carte} setCarte={setCarte} isReadOnly={isReadOnly}/>
                   :tab==="monnaie"       ?<SectionMonnaie cafe={activeCafe} isReadOnly={isReadOnly}/>
+                  :tab==="cloture"       ?<SectionCloture cafe={activeCafe} refreshTick={cafeRefreshTick} isReadOnly={isReadOnly} by={session?.login||""}/>
                   :tab==="adhesion"      ?<SectionAdhesion cafe={activeCafe} refreshTick={cafeRefreshTick} cafes={cafes} isReadOnly={isReadOnly} by={session?.login||""}/>
                   :tab==="restocollective"?<SectionRestoCollective cafe={activeCafe} carte={carte} refreshTick={cafeRefreshTick} isReadOnly={isReadOnly} by={session?.login||""}/>
                   :null
