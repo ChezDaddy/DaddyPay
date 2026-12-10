@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- DaddyPay v4.4.0 · Build du 03/12/2026 -->
+<!-- DaddyPay v4.4.1 · Build du 07/12/2026 -->
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
@@ -237,7 +237,7 @@
     // selon les réseaux existants (voir buildAdherentsColOrder).
     const CSV_COL_ORDER_ADHERENTS = [
       "Café","Structure","civilite","prenom","nom","contact_nom","nb_adherents_structure","adresse","code_postal","mail","telephone",
-      "date_naissance","annee_adhesion","Montant d'adhésion","mode de règlement",
+      "date_naissance","date_adhesion","annee_adhesion","Montant d'adhésion","mode de règlement",
       "adhesion_offerte","renouvellement","de_passage","resident","source_arrivee",
       "roles_additionnels \"bénévole\"","Bénévole : date formation","Bénévole : date début","Bénévole : date fin","Bénévole : intéressé(e)",
       "roles_additionnels \"Talentueux\"","Talentueux : date formation","Talentueux : date début","Talentueux : date fin","Talentueux : intéressé(e)",
@@ -539,7 +539,8 @@ ${csv.slice(0,8000)}${csv.length>8000?"…(tronqué)":""}`
     };
     testSupabase();
 
-    const loadData = async (cafe, section, bypassCache=false) => {
+    // noMirror (v4.4.1) : lectures multi-cafés (vue globale, exports) — ne CRÉE pas de copie locale de secours pour les cafés non ouverts (évite de saturer le localStorage) ; une copie déjà existante reste mise à jour.
+    const loadData = async (cafe, section, bypassCache=false, noMirror=false) => {
       const key = cafe + ":" + section;
       // Utiliser le cache mémoire sauf si on veut forcer un rechargement
       if (!bypassCache && _memCache.has(key)) return _memCache.get(key);
@@ -579,7 +580,7 @@ ${csv.slice(0,8000)}${csv.length>8000?"…(tronqué)":""}`
             }
           }
           _memCache.set(key, v);
-          try { localStorage.setItem(lsKey, JSON.stringify(v)); }
+          try { if (!noMirror || localStorage.getItem(lsKey) !== null) localStorage.setItem(lsKey, JSON.stringify(v)); }
           catch(e) { console.error("loadData: écriture localStorage impossible", e.message); window.dispatchEvent(new CustomEvent("daddy_localstorage_error", { detail: { context: "loadData", cafe, section, message: e.message } })); }
           return v;
         }
@@ -1027,6 +1028,7 @@ ${csv.slice(0,8000)}${csv.length>8000?"…(tronqué)":""}`
           mail: r.mail,
           telephone: r.telephone,
           date_naissance: r.date_naissance,
+          date_adhesion: (r.date_adhesion && /^\d{4}-\d{2}-\d{2}/.test(r.date_adhesion)) ? r.date_adhesion.slice(0,10).split("-").reverse().join("/") : (r.date_adhesion||""),
           annee_adhesion: r.annee_adhesion,
           "Montant d'adhésion": parseFloat(r.montant) || 0,
           "mode de règlement": r.mode_reglement,
@@ -1074,7 +1076,7 @@ ${csv.slice(0,8000)}${csv.length>8000?"…(tronqué)":""}`
       let rows = [];
       if (cafesList) {
         await Promise.all(cafesList.map(async c => {
-          const adherents = await loadData(c, "adherents");
+          const adherents = await loadData(c, "adherents", false, true);
           const filtered = (adherents||[]).filter(a => parseInt(a.annee_adhesion)===parseInt(annee));
           exportAdherents(filtered, c, reseauxNoms).forEach(r => rows.push(r));
         }));
@@ -1145,7 +1147,7 @@ ${csv.slice(0,8000)}${csv.length>8000?"…(tronqué)":""}`
                   <button onClick={()=>setShow(v=>!v)} className="absolute right-3 top-2.5 text-gray-400 hover:text-gray-600 text-xs">{show?"🙈":"👁️"}</button></div></div>
               {err&&<p className="text-xs text-rose-600 bg-rose-50 px-3 py-2 rounded-lg">{err}</p>}
               <button onClick={submit} disabled={checking} style={{backgroundColor:ADMIN_COLOR}} className="w-full hover:opacity-90 disabled:opacity-60 text-white font-semibold py-3 rounded-xl transition-opacity shadow-sm">{checking?"Connexion…":"Se connecter"}</button>
-              <p className="text-center text-xs text-gray-400 mt-3">v4.4.0 · Build du 03/12/2026</p>
+              <p className="text-center text-xs text-gray-400 mt-3">v4.4.1 · Build du 07/12/2026</p>
             </div>
           </div>
         </div>
@@ -1608,7 +1610,7 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
               const sections = ["caisseta","tcam","dons","achats","privatisation"];
               for (const c of cafes) {
                 for (const s of sections) {
-                  const rows = await loadData(c, s);
+                  const rows = await loadData(c, s, false, true);
                   if (!rows || rows.length===0) continue;
                   let changed = false;
                   const dateField = s==="privatisation" ? "date_reglement" : "date";
@@ -2708,13 +2710,15 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
       // affichée, plutôt que de disparaître du total — indiv. et structure sont ainsi toujours
       // toutes les deux incluses dans le montant total de la période.
       const filAdh=useCallback((arr)=>{
-        const parAnnee = anneeDash ? arr.filter(r=>String(r.annee)===anneeDash) : arr;
+        // v4.4.1 : en vue Semaine/Mois, on somme TOUTES les adhésions prises à une date de la période,
+        // quelle que soit leur année d'adhésion (ex. adhésions 2027 prises en décembre 2026). Seule la vue Année filtre sur annee_adhesion.
+        const parAnnee = ((ft!=="week" && ft!=="month") && anneeDash) ? arr.filter(r=>String(r.annee)===anneeDash) : arr;
         // v4.3.0 : filtre STRICT (corrige v4.2.1). L'ancienne version ajoutait "|| !r.semaine" : toute adhésion
         // sans semaine calculable (date vide ou hors des semaines 2026, ex. adhésion datée de 2025) était
         // comptée dans CHAQUE semaine affichée, ce qui gonflait le nombre de saisies (ex. 60 au lieu de 1).
         // Les adhésions sans date ont été datées en base (1er janvier) : plus besoin de cette tolérance.
         if(ft==="week")return parAnnee.filter(r=>r.semaine===sw);
-        if(ft==="month")return parAnnee.filter(r=>r.mois===sm);
+        if(ft==="month")return parAnnee.filter(r=>r.mois===sm && (!anneeDash || String(r.annee_date)===anneeDash));
         return parAnnee;
       },[ft,sw,sm,anneeDash]);
       const sum=(arr,k="prix_total")=>arr.reduce((s,r)=>s+(parseFloat(r[k])||0),0);
@@ -3104,11 +3108,11 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
       // (souvent une structure importée sans date précise) reste toujours comptée dans le total
       // de la période, indiv. et structure confondues.
       const filAdh=useCallback((arr)=>{
-        const parAnnee = anneeDash ? safeArr(arr).filter(r=>String(r.annee)===anneeDash) : safeArr(arr);
+        const parAnnee = ((ft!=="week" && ft!=="month") && anneeDash) ? safeArr(arr).filter(r=>String(r.annee)===anneeDash) : safeArr(arr);
         // v4.3.0 : filtre STRICT (voir Dashboard café) : une adhésion sans semaine/mois calculable
         // n'est plus ajoutée à chaque période affichée.
         if(ft==="week")return parAnnee.filter(r=>r.semaine===sw);
-        if(ft==="month")return parAnnee.filter(r=>r.mois===sm);
+        if(ft==="month")return parAnnee.filter(r=>r.mois===sm && (!anneeDash || String(r.annee_date)===anneeDash));
         return parAnnee;
       },[ft,sw,sm,anneeDash]);
       const sum=(arr,k="prix_total")=>{ const r=safeArr(arr).reduce((s,r)=>s+(parseFloat(r[k])||0),0); return isFinite(r)?r:0; };
@@ -3597,9 +3601,11 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
       adherents.forEach(a => {
         const sem = getWeekForDate(a.date_adhesion) || "";
         const annee = parseInt(a.annee_adhesion) || parseInt((a.date_adhesion||"").slice(0,4)) || null;
-        const cle = `${annee}_${sem}`; // évite qu'une même semaine (S12) de deux années différentes ne fusionne
+        const moisA = getMonthForDate(a.date_adhesion);
+        const anneeDate = (a.date_adhesion||"").slice(0,4); // année CALENDAIRE de la date d'adhésion (v4.4.1)
+        const cle = `${annee}_${sem}_${moisA}_${anneeDate}`; // v4.4.1 : une ligne par année d'adhésion x semaine x mois x année de date
         if (!bySemaine[cle]) {
-          bySemaine[cle] = { semaine: sem, mois: getMonthForDate(a.date_adhesion), annee, total: 0, nb_indiv: 0, nb_struc: 0 };
+          bySemaine[cle] = { semaine: sem, mois: moisA, annee, annee_date: anneeDate, total: 0, nb_indiv: 0, nb_struc: 0 };
           MODES_ADH.forEach(m => { bySemaine[cle][`indiv_${m}`]=0; bySemaine[cle][`struc_${m}`]=0; });
         }
         const montant = parseFloat(a.montant) || 0;
@@ -4678,7 +4684,11 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
           setTimeout(()=>setSaveError(null), 4000);
         };
         const onLocalStorageError = (e) => {
-          setSaveError("🚨 Stockage local plein ou indisponible sur cet appareil — les sauvegardes de secours ne fonctionnent plus ici. Rechargez la page ; si le problème persiste, videz le cache du navigateur ou utilisez un autre appareil.");
+          // v4.4.1 : message affiché UNE SEULE FOIS par session, avec la clé la plus lourde (diagnostic)
+          if (window.__lsErrShown) return; window.__lsErrShown = true;
+          let gros = "";
+          try { const t = Object.entries(localStorage).map(([k,v])=>[k,Math.round(v.length/1024)]).sort((a,b)=>b[1]-a[1])[0]; if (t) gros = ` Clé la plus lourde : ${t[0]} (${t[1]} Ko).`; } catch {}
+          setSaveError("🚨 Stockage local plein ou indisponible sur cet appareil — les sauvegardes de secours ne fonctionnent plus ici."+gros+" Vos données restent enregistrées sur le serveur. Rechargez la page ; si le problème persiste, videz le cache du navigateur ou utilisez un autre appareil.");
           setTimeout(()=>setSaveError(null), 10000);
         };
         window.addEventListener("daddy_save_start", onStart);
@@ -4725,9 +4735,9 @@ GRANT ALL ON daddy_data TO anon;`}</pre>
           const r = {};
           await Promise.all(cafes.map(async c=>{
             const [ct,tc,dn,ac,pv,adherents,rc] = await Promise.all([
-              loadData(c,"caisseta"), loadData(c,"tcam"), loadData(c,"dons"),
-              loadData(c,"achats"), loadData(c,"privatisation"), loadData(c,"adherents"),
-              loadData(c,"restocollective")
+              loadData(c,"caisseta",false,true), loadData(c,"tcam",false,true), loadData(c,"dons",false,true),
+              loadData(c,"achats",false,true), loadData(c,"privatisation",false,true), loadData(c,"adherents",false,true),
+              loadData(c,"restocollective",false,true)
             ]);
             const adh = deriveAdhesionAgg(adherents||[]);
             r[c] = {caisseta:ct, tcam:tc, dons:dn, achats:ac, privatisation:pv, adhesion:adh, adherents, restocollective:rc};
